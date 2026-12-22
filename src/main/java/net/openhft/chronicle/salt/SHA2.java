@@ -50,9 +50,13 @@ public enum SHA2 {
      * @return - the sha256 hash
      */
     public static BytesStore sha256(BytesStore result, BytesStore message) {
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        int len = Maths.toUInt31(message.readRemaining());
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
         result = Sodium.Util.setSize(result, HASH_SHA256_BYTES);
-        checkValid(Sodium.SODIUM.crypto_hash_sha256(result.addressForWrite(0), message.addressForRead(message.readPosition()),
-                Maths.toUInt31(message.readRemaining())), "couldn't SHA256");
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, HASH_SHA256_BYTES, "result");
+        checkValid(Sodium.SODIUM.crypto_hash_sha256(resAddr, msgAddr, len), "couldn't SHA256");
         return result;
     }
 
@@ -65,10 +69,15 @@ public enum SHA2 {
      *            - the message to hash
      */
     public static void appendSha256(Bytes<?> hash256, BytesStore<?, ?> message) {
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        int len = Maths.toUInt31(message.readRemaining());
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
+        Sodium.Util.requireWritableDirectTarget(hash256, "hash256");
         long wp = hash256.writePosition();
         hash256.ensureCapacity(wp + HASH_SHA256_BYTES);
-        checkValid(Sodium.SODIUM.crypto_hash_sha256(hash256.addressForWrite(wp), message.addressForRead(message.readPosition()),
-                Maths.toUInt31(message.readRemaining())), "couldn't SHA256");
+        long dstAddr = Sodium.Util.requireContiguousWritable(hash256, wp, HASH_SHA256_BYTES, "hash256");
+        checkValid(Sodium.SODIUM.crypto_hash_sha256(dstAddr, msgAddr, len), "couldn't SHA256");
         hash256.writeSkip(HASH_SHA256_BYTES);
     }
 
@@ -93,9 +102,13 @@ public enum SHA2 {
      * @return - the sha512 hash
      */
     public static BytesStore sha512(BytesStore result, BytesStore message) {
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        int len = Maths.toUInt31(message.readRemaining());
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
         result = Sodium.Util.setSize(result, HASH_SHA512_BYTES);
-        checkValid(Sodium.SODIUM.crypto_hash_sha512(result.addressForWrite(0), message.addressForRead(message.readPosition()),
-                Maths.toUInt31(message.readRemaining())), "Couldn't SHA512");
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, HASH_SHA512_BYTES, "result");
+        checkValid(Sodium.SODIUM.crypto_hash_sha512(resAddr, msgAddr, len), "Couldn't SHA512");
         return result;
     }
 
@@ -108,10 +121,15 @@ public enum SHA2 {
      *            - the message to hash
      */
     public static void appendSha512(Bytes<?> hash512, BytesStore<?, ?> message) {
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        int len = Maths.toUInt31(message.readRemaining());
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
+        Sodium.Util.requireWritableDirectTarget(hash512, "hash512");
         long wp = hash512.writePosition();
         hash512.ensureCapacity(wp + HASH_SHA512_BYTES);
-        checkValid(Sodium.SODIUM.crypto_hash_sha512(hash512.addressForWrite(wp), message.addressForRead(message.readPosition()),
-                Maths.toUInt31(message.readRemaining())), "Couldn't SHA512");
+        long dstAddr = Sodium.Util.requireContiguousWritable(hash512, wp, HASH_SHA512_BYTES, "hash512");
+        checkValid(Sodium.SODIUM.crypto_hash_sha512(dstAddr, msgAddr, len), "Couldn't SHA512");
         hash512.writeSkip(HASH_SHA512_BYTES);
     }
 
@@ -132,7 +150,7 @@ public enum SHA2 {
         }
 
         public void reset() {
-            Sodium.SODIUM.crypto_hash_sha256_init(state.addressForRead(0));
+            Sodium.SODIUM.crypto_hash_sha256_init(Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_SHA256_STATE, "state"));
         }
 
         /**
@@ -142,8 +160,12 @@ public enum SHA2 {
          *            - the message to add
          */
         public void add(BytesStore message) {
-            checkValid(Sodium.SODIUM.crypto_hash_sha256_update(state.addressForRead(0), message.addressForRead(message.readPosition()),
-                    message.readRemaining()), "Failed to add to multi-part message");
+            if (message == null)
+                throw new IllegalArgumentException("message must not be null");
+            long len = message.readRemaining();
+            long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_SHA256_STATE, "state");
+            checkValid(Sodium.SODIUM.crypto_hash_sha256_update(stateAddr, msgAddr, len), "Failed to add to multi-part message");
         }
 
         /**
@@ -156,8 +178,10 @@ public enum SHA2 {
         }
 
         public BytesStore hash(BytesStore result) {
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_SHA256_STATE, "state");
             result = Sodium.Util.setSize(result, HASH_SHA256_BYTES);
-            checkValid(Sodium.SODIUM.crypto_hash_sha256_final(state.addressForRead(0), result.addressForWrite(0)), "Multi-part SHA256 failed");
+            long resAddr = Sodium.Util.requireContiguousWritable(result, 0, HASH_SHA256_BYTES, "result");
+            checkValid(Sodium.SODIUM.crypto_hash_sha256_final(stateAddr, resAddr), "Multi-part SHA256 failed");
 
             return result;
         }
@@ -180,7 +204,7 @@ public enum SHA2 {
         }
 
         public void reset() {
-            Sodium.SODIUM.crypto_hash_sha512_init(state.addressForRead(0));
+            Sodium.SODIUM.crypto_hash_sha512_init(Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_SHA512_STATE, "state"));
         }
 
         /**
@@ -190,8 +214,12 @@ public enum SHA2 {
          *            - the message to add
          */
         public void add(BytesStore message) {
-            checkValid(Sodium.SODIUM.crypto_hash_sha512_update(state.addressForRead(0), message.addressForRead(message.readPosition()),
-                    message.readRemaining()), "Failed to add to multi-part message");
+            if (message == null)
+                throw new IllegalArgumentException("message must not be null");
+            long len = message.readRemaining();
+            long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_SHA512_STATE, "state");
+            checkValid(Sodium.SODIUM.crypto_hash_sha512_update(stateAddr, msgAddr, len), "Failed to add to multi-part message");
         }
 
         /**
@@ -204,8 +232,10 @@ public enum SHA2 {
         }
 
         public BytesStore hash(BytesStore result) {
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_SHA512_STATE, "state");
             result = Sodium.Util.setSize(result, HASH_SHA512_BYTES);
-            checkValid(Sodium.SODIUM.crypto_hash_sha512_final(state.addressForRead(0), result.addressForWrite(0)), "Multi-part SHA512 failed");
+            long resAddr = Sodium.Util.requireContiguousWritable(result, 0, HASH_SHA512_BYTES, "result");
+            checkValid(Sodium.SODIUM.crypto_hash_sha512_final(stateAddr, resAddr), "Multi-part SHA512 failed");
 
             return result;
         }

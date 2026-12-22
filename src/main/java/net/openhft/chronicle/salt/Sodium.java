@@ -221,19 +221,119 @@ public interface Sodium {
 
         @NotNull
         public static BytesStore setSize(@Nullable BytesStore bs, long size) {
+            if (size < 0)
+                throw new IllegalArgumentException("size " + size + " must not be negative");
             if (bs == null) {
                 return BytesStore.nativeStoreWithFixedCapacity(size);
             }
-            assert bs.refCount() > 0;
+            requireWritableDirectTarget(bs, "result");
             if (bs instanceof Bytes) {
                 Bytes<?> b = (Bytes) bs;
                 b.ensureCapacity(size);
                 b.readPositionRemaining(0, size);
+                requireContiguousWritable(b, 0, size, "result");
                 return b;
             } else if (bs.capacity() == size) {
+                requireContiguousWritable(bs, 0, size, "result");
                 return bs;
             }
             throw new IllegalArgumentException("Capacity expected " + size + " was " + bs.capacity());
+        }
+
+        static boolean isReadOnlyByteBuffer(@NotNull BytesStore<?, ?> store) {
+            Object underlying = store.underlyingObject();
+            if (underlying instanceof java.nio.ByteBuffer && ((java.nio.ByteBuffer) underlying).isReadOnly())
+                return true;
+            BytesStore<?, ?> backing = store.bytesStore();
+            if (backing != null && backing != store) {
+                Object backingObj = backing.underlyingObject();
+                return backingObj instanceof java.nio.ByteBuffer && ((java.nio.ByteBuffer) backingObj).isReadOnly();
+            }
+            return false;
+        }
+
+        static long requireReadableDirect(BytesStore<?, ?> store, long offset, long length, String what) {
+            if (store == null || store.refCount() <= 0)
+                throw new IllegalArgumentException(what + " must be live direct memory");
+            if (offset < 0 || length < 0 || offset > store.readLimit() - length)
+                throw new IllegalArgumentException(what + " lies outside readLimit");
+            if (!store.isDirectMemory()) {
+                if (length == 0 && store instanceof net.openhft.chronicle.bytes.NativeBytes)
+                    return 0L;
+                throw new IllegalArgumentException(what + " must be live direct memory");
+            }
+            if (length == 0)
+                return store.realCapacity() > 0 ? store.addressForRead(offset) : 0L;
+            // Acquire the active chunk first (critical for ChunkedMappedBytes) before checking inside().
+            long addr = store.addressForRead(offset);
+            if (!store.bytesStore().inside(offset, length))
+                throw new IllegalArgumentException(what + " must occupy one contiguous buffer");
+            return addr;
+        }
+
+        static void requireWritableDirectTarget(BytesStore<?, ?> store, String what) {
+            if (store == null || store.refCount() <= 0
+                    || (!store.isDirectMemory() && !(store instanceof net.openhft.chronicle.bytes.NativeBytes))
+                    || !store.readWrite() || isReadOnlyByteBuffer(store))
+                throw new IllegalArgumentException(what + " must be writable direct memory");
+        }
+
+        static long requireContiguousWritable(BytesStore<?, ?> store, long offset, long length, String what) {
+            requireWritableDirectTarget(store, what);
+            if (offset < 0 || length < 0 || offset > store.writeLimit() - length)
+                throw new IllegalArgumentException(what + " lies outside writeLimit");
+            if (!store.isDirectMemory()) {
+                if (length == 0 && store instanceof net.openhft.chronicle.bytes.NativeBytes)
+                    return 0L;
+                throw new IllegalArgumentException(what + " must be writable direct memory");
+            }
+            if (length == 0)
+                return store.addressForWrite(offset);
+            // Acquire the active chunk first (critical for ChunkedMappedBytes) before checking inside().
+            long addr = store.addressForWrite(offset);
+            if (!store.bytesStore().inside(offset, length))
+                throw new IllegalArgumentException(what + " must occupy one contiguous buffer");
+            return addr;
+        }
+
+        static long prepareSeed(BytesStore seed, long size, String what) {
+            if (seed == null || seed.refCount() <= 0 || !seed.isDirectMemory())
+                throw new IllegalArgumentException(what + " must be live direct memory");
+            if (seed instanceof Bytes) {
+                Bytes<?> b = (Bytes) seed;
+                if (b.realCapacity() < size) {
+                    if (!b.readWrite() || isReadOnlyByteBuffer(b))
+                        throw new IllegalArgumentException(what + " requires " + size + " bytes, realCapacity=" + b.realCapacity());
+                    b.ensureCapacity(size);
+                }
+                b.readPositionRemaining(0, size);
+                return requireReadableDirect(b, 0, size, what);
+            } else if (seed.capacity() == size) {
+                return requireReadableDirect(seed, 0, size, what);
+            }
+            throw new IllegalArgumentException("Capacity expected " + size + " was " + seed.capacity());
+        }
+
+        /**
+         * Checks that a key, nonce or signature passed to a raw BytesStore overload has at least the number of readable bytes libsodium
+         * will read from its read position, and resides in contiguous live direct memory.
+         *
+         * @param bs
+         *            - the store holding the key, nonce or signature
+         * @param size
+         *            - the number of bytes libsodium reads
+         * @param what
+         *            - a description used in the exception message, e.g. "public key"
+         * @throws IllegalArgumentException
+         *             if {@code bs} is unavailable, non-direct, non-contiguous, or {@code bs.readRemaining() < size}
+         */
+        static long checkSize(@NotNull BytesStore bs, long size, String what) {
+            if (bs == null || bs.refCount() <= 0)
+                throw new IllegalArgumentException(what + " must be live direct memory");
+            long remaining = bs.readRemaining();
+            if (remaining < size)
+                throw new IllegalArgumentException(what + " requires " + size + " bytes, readRemaining=" + remaining);
+            return requireReadableDirect(bs, bs.readPosition(), size, what);
         }
     }
 }

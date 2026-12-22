@@ -51,9 +51,13 @@ public enum Blake2b {
      * @return - the Blake2b hash
      */
     public static BytesStore hash256(BytesStore result, BytesStore message) {
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        int len = Maths.toUInt31(message.readRemaining());
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
         result = Sodium.Util.setSize(result, HASH_BLAKE2B_256_BYTES);
-        checkValid(Sodium.SODIUM.crypto_generichash(result.addressForWrite(0), HASH_BLAKE2B_256_BYTES, message.addressForRead(message.readPosition()),
-                Maths.toUInt31(message.readRemaining()), 0L, 0), "couldn't Blake2b");
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, HASH_BLAKE2B_256_BYTES, "result");
+        checkValid(Sodium.SODIUM.crypto_generichash(resAddr, HASH_BLAKE2B_256_BYTES, msgAddr, len, 0L, 0), "couldn't Blake2b");
         return result;
     }
 
@@ -66,10 +70,15 @@ public enum Blake2b {
      *            - the message to hash
      */
     public static void append256(Bytes<?> hashGeneric, BytesStore<?, ?> message) {
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        int len = Maths.toUInt31(message.readRemaining());
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
+        Sodium.Util.requireWritableDirectTarget(hashGeneric, "hashGeneric");
         long wp = hashGeneric.writePosition();
         hashGeneric.ensureCapacity(wp + HASH_BLAKE2B_256_BYTES);
-        checkValid(Sodium.SODIUM.crypto_generichash(hashGeneric.addressForWrite(wp), HASH_BLAKE2B_256_BYTES,
-                message.addressForRead(message.readPosition()), Maths.toUInt31(message.readRemaining()), 0L, 0), "couldn't Blake2b");
+        long dstAddr = Sodium.Util.requireContiguousWritable(hashGeneric, wp, HASH_BLAKE2B_256_BYTES, "hashGeneric");
+        checkValid(Sodium.SODIUM.crypto_generichash(dstAddr, HASH_BLAKE2B_256_BYTES, msgAddr, len, 0L, 0), "couldn't Blake2b");
         hashGeneric.writeSkip(HASH_BLAKE2B_256_BYTES);
     }
 
@@ -94,9 +103,13 @@ public enum Blake2b {
      * @return - the Blake2b hash
      */
     public static BytesStore hash512(BytesStore result, BytesStore message) {
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        int len = Maths.toUInt31(message.readRemaining());
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
         result = Sodium.Util.setSize(result, HASH_BLAKE2B_512_BYTES);
-        checkValid(Sodium.SODIUM.crypto_generichash(result.addressForWrite(0), HASH_BLAKE2B_512_BYTES, message.addressForRead(message.readPosition()),
-                Maths.toUInt31(message.readRemaining()), 0L, 0), "couldn't Blake2b");
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, HASH_BLAKE2B_512_BYTES, "result");
+        checkValid(Sodium.SODIUM.crypto_generichash(resAddr, HASH_BLAKE2B_512_BYTES, msgAddr, len, 0L, 0), "couldn't Blake2b");
         return result;
     }
 
@@ -109,10 +122,15 @@ public enum Blake2b {
      *            - the message to hash
      */
     public static void append512(Bytes<?> hashGeneric, BytesStore<?, ?> message) {
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        int len = Maths.toUInt31(message.readRemaining());
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
+        Sodium.Util.requireWritableDirectTarget(hashGeneric, "hashGeneric");
         long wp = hashGeneric.writePosition();
         hashGeneric.ensureCapacity(wp + HASH_BLAKE2B_512_BYTES);
-        checkValid(Sodium.SODIUM.crypto_generichash(hashGeneric.addressForWrite(wp), HASH_BLAKE2B_512_BYTES,
-                message.addressForRead(message.readPosition()), Maths.toUInt31(message.readRemaining()), 0L, 0), "couldn't Blake2b");
+        long dstAddr = Sodium.Util.requireContiguousWritable(hashGeneric, wp, HASH_BLAKE2B_512_BYTES, "hashGeneric");
+        checkValid(Sodium.SODIUM.crypto_generichash(dstAddr, HASH_BLAKE2B_512_BYTES, msgAddr, len, 0L, 0), "couldn't Blake2b");
         hashGeneric.writeSkip(HASH_BLAKE2B_512_BYTES);
     }
 
@@ -134,7 +152,9 @@ public enum Blake2b {
         }
 
         public void reset() {
-            checkValid(Sodium.SODIUM.crypto_generichash_init(state.addressForRead(0), 0L, 0, HASH_BLAKE2B_256_BYTES), "couldn't reset Blake2b");
+            checkValid(Sodium.SODIUM.crypto_generichash_init(
+                    Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_BLAKE2B_STATE, "state"),
+                    0L, 0, HASH_BLAKE2B_256_BYTES), "couldn't reset Blake2b");
         }
 
         /**
@@ -144,8 +164,12 @@ public enum Blake2b {
          *            - the message to add
          */
         public void add(BytesStore message) {
-            checkValid(Sodium.SODIUM.crypto_generichash_update(state.addressForRead(0), message.addressForRead(message.readPosition()),
-                    message.readRemaining()), "Failed to add to multi-part message");
+            if (message == null)
+                throw new IllegalArgumentException("message must not be null");
+            long len = message.readRemaining();
+            long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_BLAKE2B_STATE, "state");
+            checkValid(Sodium.SODIUM.crypto_generichash_update(stateAddr, msgAddr, len), "Failed to add to multi-part message");
         }
 
         /**
@@ -158,8 +182,10 @@ public enum Blake2b {
         }
 
         public BytesStore hash(BytesStore result) {
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_BLAKE2B_STATE, "state");
             result = Sodium.Util.setSize(result, HASH_BLAKE2B_256_BYTES);
-            checkValid(Sodium.SODIUM.crypto_generichash_final(state.addressForRead(0), result.addressForWrite(0), HASH_BLAKE2B_256_BYTES),
+            long resAddr = Sodium.Util.requireContiguousWritable(result, 0, HASH_BLAKE2B_256_BYTES, "result");
+            checkValid(Sodium.SODIUM.crypto_generichash_final(stateAddr, resAddr, HASH_BLAKE2B_256_BYTES),
                     "Multi-part Blake2b failed");
             return result;
         }
@@ -183,7 +209,9 @@ public enum Blake2b {
         }
 
         public void reset() {
-            checkValid(Sodium.SODIUM.crypto_generichash_init(state.addressForRead(0), 0L, 0, HASH_BLAKE2B_512_BYTES), "couldn't reset Blake2b");
+            checkValid(Sodium.SODIUM.crypto_generichash_init(
+                    Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_BLAKE2B_STATE, "state"),
+                    0L, 0, HASH_BLAKE2B_512_BYTES), "couldn't reset Blake2b");
         }
 
         /**
@@ -193,8 +221,12 @@ public enum Blake2b {
          *            - the message to add
          */
         public void add(BytesStore message) {
-            checkValid(Sodium.SODIUM.crypto_generichash_update(state.addressForRead(0), message.addressForRead(message.readPosition()),
-                    message.readRemaining()), "Failed to add to multi-part message");
+            if (message == null)
+                throw new IllegalArgumentException("message must not be null");
+            long len = message.readRemaining();
+            long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_BLAKE2B_STATE, "state");
+            checkValid(Sodium.SODIUM.crypto_generichash_update(stateAddr, msgAddr, len), "Failed to add to multi-part message");
         }
 
         /**
@@ -207,8 +239,10 @@ public enum Blake2b {
         }
 
         public BytesStore hash(BytesStore result) {
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_HASH_BLAKE2B_STATE, "state");
             result = Sodium.Util.setSize(result, HASH_BLAKE2B_512_BYTES);
-            checkValid(Sodium.SODIUM.crypto_generichash_final(state.addressForRead(0), result.addressForWrite(0), HASH_BLAKE2B_512_BYTES),
+            long resAddr = Sodium.Util.requireContiguousWritable(result, 0, HASH_BLAKE2B_512_BYTES, "result");
+            checkValid(Sodium.SODIUM.crypto_generichash_final(stateAddr, resAddr, HASH_BLAKE2B_512_BYTES),
                     "Multi-part Blake2b failed");
             return result;
         }

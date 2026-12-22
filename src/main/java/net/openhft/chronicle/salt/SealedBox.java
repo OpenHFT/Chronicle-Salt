@@ -68,18 +68,24 @@ public enum SealedBox {
      * @param publicKey
      *            - the recipients public key
      * @return - the ciphertext BytesStore (echoes arg1)
+     * @throws IllegalArgumentException
+     *             if the public key has fewer readable bytes than libsodium requires
      */
     @NotNull
     public static BytesStore encrypt(@Nullable BytesStore result, @NotNull BytesStore message, @NotNull BytesStore publicKey) {
         if (publicKey == null)
             throw new RuntimeException("Encryption failed. Public key not available.");
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        long pkAddr = Sodium.Util.checkSize(publicKey, CRYPTO_BOX_PUBLICKEYBYTES, "public key");
 
-        long length = message.readRemaining();
-        long resultLength = length + CRYPTO_BOX_SEALBYTES;
+        int length = Math.toIntExact(message.readRemaining());
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), length, "message");
+        long resultLength = (long) length + CRYPTO_BOX_SEALBYTES;
         result = Sodium.Util.setSize(result, resultLength);
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, resultLength, "result");
 
-        checkValid(SODIUM.crypto_box_seal(result.addressForWrite(0), message.addressForRead(message.readPosition()), (int) length,
-                publicKey.addressForRead(publicKey.readPosition())), "Encryption failed");
+        checkValid(SODIUM.crypto_box_seal(resAddr, msgAddr, length, pkAddr), "Encryption failed");
         return result;
     }
 
@@ -130,6 +136,8 @@ public enum SealedBox {
      * @param secretKey
      *            - receiver's private key
      * @return - the cleartext BytesStore
+     * @throws IllegalArgumentException
+     *             if a key has fewer readable bytes than libsodium requires
      */
     @NotNull
     public static BytesStore decrypt(@Nullable BytesStore result, @NotNull BytesStore ciphertext, @NotNull BytesStore publicKey,
@@ -138,14 +146,20 @@ public enum SealedBox {
             throw new RuntimeException("Decryption failed. Public key not available.");
         if (secretKey == null)
             throw new RuntimeException("Decryption failed. Private key not available.");
+        if (ciphertext == null)
+            throw new IllegalArgumentException("ciphertext must not be null");
+        int length = Math.toIntExact(ciphertext.readRemaining());
+        if (length < CRYPTO_BOX_SEALBYTES)
+            throw new IllegalArgumentException("input is shorter than the authentication overhead");
+        long pkAddr = Sodium.Util.checkSize(publicKey, CRYPTO_BOX_PUBLICKEYBYTES, "public key");
+        long skAddr = Sodium.Util.checkSize(secretKey, CRYPTO_BOX_SECRETKEYBYTES, "secret key");
 
-        long length = ciphertext.readRemaining();
-        long resultLength = length - CRYPTO_BOX_SEALBYTES;
+        long ctAddr = Sodium.Util.requireReadableDirect(ciphertext, ciphertext.readPosition(), length, "ciphertext");
+        long resultLength = (long) length - CRYPTO_BOX_SEALBYTES;
         result = Sodium.Util.setSize(result, resultLength);
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, resultLength, "result");
 
-        checkValid(
-                SODIUM.crypto_box_seal_open(result.addressForWrite(0), ciphertext.addressForRead(ciphertext.readPosition()), (int) length,
-                        publicKey.addressForRead(publicKey.readPosition()), secretKey.addressForRead(secretKey.readPosition())),
+        checkValid(SODIUM.crypto_box_seal_open(resAddr, ctAddr, length, pkAddr, skAddr),
                 "Decryption failed. Ciphertext failed verification");
         return result;
     }
