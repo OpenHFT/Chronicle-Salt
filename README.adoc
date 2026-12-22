@@ -39,7 +39,9 @@ Linux users can download the source tar for Linux
 - `./configure`
 - `make`
 - `sudo make install`
-- After this has released do a `mvn install` from the command line to build `libbridge`
+- Install a C compiler, GNU Make and pkg-config. The distribution's libsodium development package also supplies the headers and library.
+- Set `JAVA_HOME` to the build JDK and run `mvn clean verify` to test and package `net.openhft:chronicle-salt:2026.0-SNAPSHOT`. The build targets Java 8 on both JDK 8 and JDK 21.
+- For a custom libsodium installation, set `PKG_CONFIG_PATH` to its pkg-config directory, or supply `SODIUM_CFLAGS` and `SODIUM_LIBS` to Make through the environment.
 
 ==== OSX
 
