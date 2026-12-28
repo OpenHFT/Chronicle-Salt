@@ -66,17 +66,23 @@ public enum Signature {
      * @param secretKey
      *            - the signer's private key
      * @return - the signed message BytesStore (echoes arg1)
+     * @throws IllegalArgumentException
+     *             if the secret key has fewer readable bytes than libsodium requires
      */
     public static BytesStore sign(BytesStore result, BytesStore message, BytesStore secretKey) {
         if (secretKey == null)
             throw new RuntimeException("Sign failed. Secret key not available.");
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        long skAddr = Sodium.Util.checkSize(secretKey, CRYPTO_SIGN_SECRETKEYBYTES, "secret key");
 
         long length = message.readRemaining();
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), length, "message");
         long resultLength = length + CRYPTO_SIGN_BYTES;
         result = Sodium.Util.setSize(result, resultLength);
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, resultLength, "result");
 
-        checkValid(SODIUM.crypto_sign(result.addressForWrite(0), 0, message.addressForRead(message.readPosition()), length,
-                secretKey.addressForRead(secretKey.readPosition())), "Signing failed");
+        checkValid(SODIUM.crypto_sign(resAddr, 0, msgAddr, length, skAddr), "Signing failed");
 
         return result;
     }
@@ -120,17 +126,25 @@ public enum Signature {
      * @param publicKey
      *            - the signer's public key
      * @return - the cleartext BytesStore (echoes arg1)
+     * @throws IllegalArgumentException
+     *             if the public key has fewer readable bytes than libsodium requires
      */
     public static BytesStore verify(@Nullable BytesStore result, @NotNull BytesStore message, BytesStore publicKey) {
         if (publicKey == null)
             throw new RuntimeException("Decryption failed. Public key not available.");
-
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
         long length = message.readRemaining();
+        if (length < CRYPTO_SIGN_BYTES)
+            throw new IllegalArgumentException("input is shorter than the authentication overhead");
+        long pkAddr = Sodium.Util.checkSize(publicKey, CRYPTO_SIGN_PUBLICKEYBYTES, "public key");
+
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), length, "message");
         long resultLength = length - CRYPTO_SIGN_BYTES;
         result = Sodium.Util.setSize(result, resultLength);
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, resultLength, "result");
 
-        checkValid(SODIUM.crypto_sign_open(result.addressForWrite(0), 0, message.addressForRead(message.readPosition()), length,
-                publicKey.addressForRead(publicKey.readPosition())), "Signature verification failed");
+        checkValid(SODIUM.crypto_sign_open(resAddr, 0, msgAddr, length, pkAddr), "Signature verification failed");
 
         return result;
     }
@@ -183,8 +197,10 @@ public enum Signature {
         }
 
         BytesStore extractSeed(BytesStore seed) {
+            long skAddr = Sodium.Util.checkSize(store, CRYPTO_SIGN_SECRETKEYBYTES, "secret key");
             seed = Sodium.Util.setSize(seed, CRYPTO_SIGN_SEEDBYTES);
-            checkValid(SODIUM.crypto_sign_ed25519_sk_to_seed(seed.addressForWrite(0), store.addressForRead(0)),
+            long seedAddr = Sodium.Util.requireContiguousWritable(seed, 0, CRYPTO_SIGN_SEEDBYTES, "seed");
+            checkValid(SODIUM.crypto_sign_ed25519_sk_to_seed(seedAddr, skAddr),
                     "Failed to extract seed from signer's secret key");
             return seed;
         }
@@ -197,8 +213,10 @@ public enum Signature {
         }
 
         BytesStore extractPublicKey(BytesStore pk) {
+            long skAddr = Sodium.Util.checkSize(store, CRYPTO_SIGN_SECRETKEYBYTES, "secret key");
             pk = Sodium.Util.setSize(pk, CRYPTO_SIGN_PUBLICKEYBYTES);
-            checkValid(SODIUM.crypto_sign_ed25519_sk_to_pk(pk.addressForWrite(0), store.addressForRead(0)),
+            long pkAddr = Sodium.Util.requireContiguousWritable(pk, 0, CRYPTO_SIGN_PUBLICKEYBYTES, "public key");
+            checkValid(SODIUM.crypto_sign_ed25519_sk_to_pk(pkAddr, skAddr),
                     "Failed to extract public key from signer's secret key");
             return pk;
         }
@@ -220,11 +238,11 @@ public enum Signature {
         }
 
         private KeyPair(BytesStore seed) {
+            long seedAddr = Sodium.Util.prepareSeed(seed, CRYPTO_SIGN_SEEDBYTES, "seed");
             this.secretKey = new SecretKey();
             this.publicKey = new PublicKey();
 
-            seed = Sodium.Util.setSize(seed, CRYPTO_SIGN_SEEDBYTES);
-            SODIUM.crypto_sign_seed_keypair(publicKey.address(), secretKey.address(), seed.addressForWrite(0));
+            SODIUM.crypto_sign_seed_keypair(publicKey.address(), secretKey.address(), seedAddr);
         }
 
         /**
@@ -285,7 +303,7 @@ public enum Signature {
         }
 
         void reset() {
-            SODIUM.crypto_sign_init(state.addressForRead(0));
+            SODIUM.crypto_sign_init(Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_SIGN_STATE, "state"));
         }
 
         /**
@@ -295,7 +313,12 @@ public enum Signature {
          *            - the message to add
          */
         public void add(BytesStore message) {
-            checkValid(SODIUM.crypto_sign_update(state.addressForRead(0), message.addressForRead(message.readPosition()), message.readRemaining()),
+            if (message == null)
+                throw new IllegalArgumentException("message must not be null");
+            long len = message.readRemaining();
+            long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), len, "message");
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_SIGN_STATE, "state");
+            checkValid(SODIUM.crypto_sign_update(stateAddr, msgAddr, len),
                     "Failed to add to multi-part message");
         }
 
@@ -316,10 +339,14 @@ public enum Signature {
          * @param sk
          *            - BytesStore corresponding to the signer's secret key
          * @return - the single signature for the collection of messages
+         * @throws IllegalArgumentException
+         *             if the secret key has fewer readable bytes than libsodium requires
          */
         public BytesStore sign(BytesStore sk) {
+            long skAddr = Sodium.Util.checkSize(sk, CRYPTO_SIGN_SECRETKEYBYTES, "secret key");
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_SIGN_STATE, "state");
             BytesStore result = Sodium.Util.setSize(null, CRYPTO_SIGN_BYTES);
-            checkValid(SODIUM.crypto_sign_final_create(state.addressForRead(0), result.addressForWrite(0), 0, sk.addressForRead(sk.readPosition())),
+            checkValid(SODIUM.crypto_sign_final_create(stateAddr, result.addressForWrite(0), 0, skAddr),
                     "Multi-part signature failed");
 
             return result;
@@ -344,10 +371,14 @@ public enum Signature {
          *            - the signature to test
          * @param pk
          *            - the signer's public key
+         * @throws IllegalArgumentException
+         *             if the signature or public key has fewer readable bytes than libsodium requires
          */
         public void verify(BytesStore signature, BytesStore pk) {
-            checkValid(SODIUM.crypto_sign_final_verify(state.addressForRead(0), signature.addressForRead(signature.readPosition()),
-                    pk.addressForRead(pk.readPosition())), "Multi-part signature verification failed");
+            long sigAddr = Sodium.Util.checkSize(signature, CRYPTO_SIGN_BYTES, "signature");
+            long pkAddr = Sodium.Util.checkSize(pk, CRYPTO_SIGN_PUBLICKEYBYTES, "public key");
+            long stateAddr = Sodium.Util.requireContiguousWritable(state, 0, SIZEOF_CRYPTO_SIGN_STATE, "state");
+            checkValid(SODIUM.crypto_sign_final_verify(stateAddr, sigAddr, pkAddr), "Multi-part signature verification failed");
         }
     }
 }

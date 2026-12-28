@@ -78,20 +78,27 @@ public enum EasyBox {
      * @param secretKey
      *            - the sender's private key
      * @return - the ciphertext BytesStore (echoes arg1)
+     * @throws IllegalArgumentException
+     *             if the nonce or a key has fewer readable bytes than libsodium requires
      */
     public static BytesStore encrypt(BytesStore result, BytesStore message, BytesStore nonce, BytesStore publicKey, BytesStore secretKey) {
         if (publicKey == null)
             throw new RuntimeException("Encryption failed. Public key not available.");
         if (secretKey == null)
             throw new RuntimeException("Encryption failed. Private key not available.");
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        long nonceAddr = Sodium.Util.checkSize(nonce, CRYPTO_BOX_NONCEBYTES, "nonce");
+        long pkAddr = Sodium.Util.checkSize(publicKey, CRYPTO_BOX_PUBLICKEYBYTES, "public key");
+        long skAddr = Sodium.Util.checkSize(secretKey, CRYPTO_BOX_SECRETKEYBYTES, "secret key");
 
         long length = message.readRemaining();
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), length, "message");
         long resultLength = length + CRYPTO_BOX_MACBYTES;
         result = Sodium.Util.setSize(result, resultLength);
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, resultLength, "result");
 
-        checkValid(Bridge.crypto_box_easy(result.addressForWrite(0), message.addressForRead(message.readPosition()), length,
-                nonce.addressForRead(nonce.readPosition()), publicKey.addressForRead(publicKey.readPosition()),
-                secretKey.addressForRead(secretKey.readPosition())), "Encryption failed");
+        checkValid(Bridge.crypto_box_easy(resAddr, msgAddr, length, nonceAddr, pkAddr, skAddr), "Encryption failed");
 
         return result;
     }
@@ -141,17 +148,24 @@ public enum EasyBox {
      * @param sharedKey
      *            - the shared key formed from recipient's public and sender's private key
      * @return - the ciphertext BytesStore (echoes arg1)
+     * @throws IllegalArgumentException
+     *             if the nonce or shared key has fewer readable bytes than libsodium requires
      */
     public static BytesStore encryptShared(BytesStore result, BytesStore message, BytesStore nonce, BytesStore sharedKey) {
         if (sharedKey == null)
             throw new RuntimeException("Encryption failed. Shared key not available.");
+        if (message == null)
+            throw new IllegalArgumentException("message must not be null");
+        long nonceAddr = Sodium.Util.checkSize(nonce, CRYPTO_BOX_NONCEBYTES, "nonce");
+        long sharedAddr = Sodium.Util.checkSize(sharedKey, CRYPTO_BOX_BEFORENMBYTES, "shared key");
 
         long length = message.readRemaining();
+        long msgAddr = Sodium.Util.requireReadableDirect(message, message.readPosition(), length, "message");
         long resultLength = length + CRYPTO_BOX_MACBYTES;
         result = Sodium.Util.setSize(result, resultLength);
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, resultLength, "result");
 
-        checkValid(SODIUM.crypto_box_easy_afternm(result.addressForWrite(0), message.addressForRead(message.readPosition()), length,
-                nonce.addressForRead(nonce.readPosition()), sharedKey.addressForRead(sharedKey.readPosition())), "Encryption failed");
+        checkValid(SODIUM.crypto_box_easy_afternm(resAddr, msgAddr, length, nonceAddr, sharedAddr), "Encryption failed");
 
         return result;
     }
@@ -208,6 +222,8 @@ public enum EasyBox {
      * @param secretKey
      *            - receiver's private key
      * @return - the cleartext BytesStore (echoes arg1)
+     * @throws IllegalArgumentException
+     *             if the nonce or a key has fewer readable bytes than libsodium requires
      */
     public static BytesStore decrypt(@Nullable BytesStore result, @NotNull BytesStore ciphertext, BytesStore nonce, BytesStore publicKey,
             BytesStore secretKey) {
@@ -215,14 +231,22 @@ public enum EasyBox {
             throw new RuntimeException("Decryption failed. Public key not available.");
         if (secretKey == null)
             throw new RuntimeException("Decryption failed. Private key not available.");
-
+        if (ciphertext == null)
+            throw new IllegalArgumentException("ciphertext must not be null");
         long length = ciphertext.readRemaining();
+        if (length < CRYPTO_BOX_MACBYTES)
+            throw new IllegalArgumentException("input is shorter than the authentication overhead");
+        long nonceAddr = Sodium.Util.checkSize(nonce, CRYPTO_BOX_NONCEBYTES, "nonce");
+        long pkAddr = Sodium.Util.checkSize(publicKey, CRYPTO_BOX_PUBLICKEYBYTES, "public key");
+        long skAddr = Sodium.Util.checkSize(secretKey, CRYPTO_BOX_SECRETKEYBYTES, "secret key");
+
+        long ctAddr = Sodium.Util.requireReadableDirect(ciphertext, ciphertext.readPosition(), length, "ciphertext");
         long resultLength = length - CRYPTO_BOX_MACBYTES;
         result = Sodium.Util.setSize(result, resultLength);
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, resultLength, "result");
 
-        checkValid(Bridge.crypto_box_open_easy(result.addressForWrite(0), ciphertext.addressForRead(ciphertext.readPosition()), length,
-                nonce.addressForRead(nonce.readPosition()), publicKey.addressForRead(publicKey.readPosition()),
-                secretKey.addressForRead(secretKey.readPosition())), "Decryption failed. Ciphertext failed verification");
+        checkValid(Bridge.crypto_box_open_easy(resAddr, ctAddr, length, nonceAddr, pkAddr, skAddr),
+                "Decryption failed. Ciphertext failed verification");
 
         return result;
     }
@@ -272,18 +296,26 @@ public enum EasyBox {
      * @param sharedKey
      *            - the shared key formed from sender's public and recipient's private key
      * @return - the cleartext BytesStore (echoes arg1)
+     * @throws IllegalArgumentException
+     *             if the nonce or shared key has fewer readable bytes than libsodium requires
      */
     public static BytesStore decryptShared(@Nullable BytesStore result, @NotNull BytesStore ciphertext, BytesStore nonce, BytesStore sharedKey) {
         if (sharedKey == null)
             throw new RuntimeException("Decryption failed. Shared key not available.");
-
+        if (ciphertext == null)
+            throw new IllegalArgumentException("ciphertext must not be null");
         long length = ciphertext.readRemaining();
+        if (length < CRYPTO_BOX_MACBYTES)
+            throw new IllegalArgumentException("input is shorter than the authentication overhead");
+        long nonceAddr = Sodium.Util.checkSize(nonce, CRYPTO_BOX_NONCEBYTES, "nonce");
+        long sharedAddr = Sodium.Util.checkSize(sharedKey, CRYPTO_BOX_BEFORENMBYTES, "shared key");
+
+        long ctAddr = Sodium.Util.requireReadableDirect(ciphertext, ciphertext.readPosition(), length, "ciphertext");
         long resultLength = length - CRYPTO_BOX_MACBYTES;
         result = Sodium.Util.setSize(result, resultLength);
+        long resAddr = Sodium.Util.requireContiguousWritable(result, 0, resultLength, "result");
 
-        checkValid(
-                SODIUM.crypto_box_open_easy_afternm(result.addressForWrite(0), ciphertext.addressForRead(ciphertext.readPosition()), length,
-                        nonce.addressForRead(nonce.readPosition()), sharedKey.addressForRead(sharedKey.readPosition())),
+        checkValid(SODIUM.crypto_box_open_easy_afternm(resAddr, ctAddr, length, nonceAddr, sharedAddr),
                 "Decryption failed. Ciphertext failed verification");
 
         return result;
@@ -312,9 +344,10 @@ public enum EasyBox {
         }
 
         private Nonce(BytesStore store, BytesStore seed) {
-            seed = Sodium.Util.setSize(seed, RANDOMBYTES_SEEDBYTES);
+            long seedAddr = Sodium.Util.prepareSeed(seed, RANDOMBYTES_SEEDBYTES, "seed");
             this.store = Sodium.Util.setSize(store, CRYPTO_BOX_NONCEBYTES);
-            SODIUM.randombytes_buf_deterministic(this.store.addressForWrite(0), CRYPTO_BOX_NONCEBYTES, seed.addressForWrite(0));
+            long nonceAddr = Sodium.Util.requireContiguousWritable(this.store, 0, CRYPTO_BOX_NONCEBYTES, "nonce");
+            SODIUM.randombytes_buf_deterministic(nonceAddr, CRYPTO_BOX_NONCEBYTES, seedAddr);
         }
 
         /**
@@ -366,14 +399,14 @@ public enum EasyBox {
          * Refresh this nonce for reuse for another message with the same key pair by incrementing value by 1
          */
         public void next() {
-            SODIUM.sodium_increment(store.addressForWrite(0), CRYPTO_BOX_NONCEBYTES);
+            SODIUM.sodium_increment(Sodium.Util.requireContiguousWritable(store, 0, CRYPTO_BOX_NONCEBYTES, "nonce"), CRYPTO_BOX_NONCEBYTES);
         }
 
         /**
          * Refresh this nonce for reuse for another message with the same key pair by randomising
          */
         public void stir() {
-            SODIUM.randombytes_buf(this.store.addressForWrite(0), CRYPTO_BOX_NONCEBYTES);
+            SODIUM.randombytes_buf(Sodium.Util.requireContiguousWritable(this.store, 0, CRYPTO_BOX_NONCEBYTES, "nonce"), CRYPTO_BOX_NONCEBYTES);
         }
 
         /**
@@ -491,11 +524,11 @@ public enum EasyBox {
         }
 
         private KeyPair(BytesStore seed) {
+            long seedAddr = Sodium.Util.prepareSeed(seed, CRYPTO_BOX_SEEDBYTES, "seed");
             this.secretKey = new SecretKey();
             this.publicKey = new PublicKey();
 
-            seed = Sodium.Util.setSize(seed, CRYPTO_BOX_SEEDBYTES);
-            SODIUM.crypto_box_seed_keypair(publicKey.address(), secretKey.address(), seed.addressForWrite(0));
+            SODIUM.crypto_box_seed_keypair(publicKey.address(), secretKey.address(), seedAddr);
         }
 
         /**
